@@ -1,0 +1,10 @@
+# secrets and local state
+.env
+data/
+*.sqlite3
+
+# python / uv
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
