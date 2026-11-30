@@ -1,8 +1,7 @@
 # Training MCP Server
 
 A personal MCP server that gives Claude (Claude Code and the Claude desktop app) read-only
-access to your training data. I built it to help me train for **IRONMAN 70.3 Texas (April 4, 2027,
-goal: under 5:00)**. Set your own race in `.env` and Claude gets it as context.
+access to your training data. I built it to help me train for **IRONMAN 70.3 *. Set your own race in `.env` and Claude gets it as context.
 
 Ask Claude things like *"How did my sleep and HRV look this week?"*, *"Was Saturday's run really
 easy, with HR under 155?"* or *"Am I ready for intervals today?"* and it answers from your
