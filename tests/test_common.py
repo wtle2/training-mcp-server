@@ -27,10 +27,10 @@ def test_sport_mapping():
 
 
 def test_parse_date():
-    assert timeutil.parse_date("2027-04-04") == date(2027, 4, 4)
+    assert timeutil.parse_date("2027-01-15") == date(2027, 1, 15)
     assert timeutil.parse_date("today") == timeutil.today()
     with pytest.raises(ValueError):
-        timeutil.parse_date("April 4")
+        timeutil.parse_date("Jan 15")
 
 
 def test_range_epochs_are_central_time():

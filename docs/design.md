@@ -2,8 +2,7 @@
 
 ## Intent
 A personal, local MCP server (stdio) that lets Claude read my training data while I train
-for IRONMAN 70.3 Texas (April 4, 2027, goal sub-5:00). Used from Claude Code and the Claude
-desktop app. Single user, single machine.
+for an IRONMAN 70.3. Used from Claude Code and the Claude desktop app. Single user, single machine.
 
 ## Goals
 - Workouts from Garmin Connect; Strava (official API) as the fallback. (Originally Strava-first;
