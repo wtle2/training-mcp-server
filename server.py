@@ -1,4 +1,4 @@
-"""Training data MCP server (stdio): Strava workouts, Garmin recovery, training zones.
+"""Training data MCP server (stdio): Garmin workouts and recovery (Strava fallback), training zones.
 
 Run: uv run server.py
 """
@@ -24,8 +24,8 @@ logging.basicConfig(stream=sys.stderr, level=logging.WARNING)  # stdout belongs 
 
 INSTRUCTIONS = f"""{config.race_line()} Dates are YYYY-MM-DD in {config.TZ_NAME} ('today' and
 'yesterday' also work). Distances are miles (swims in yards), run pace min/mi, swim pace
-per 100 yd, bike speed mph. Workouts come from Strava, or Garmin when Strava fails
-(ids like 'garmin:123'). Recovery data comes from Garmin. If a result has an 'error' and a
+per 100 yd, bike speed mph. Workouts and recovery data come from Garmin (ids like 'garmin:123');
+Strava is the fallback for workouts when Garmin fails (plain numeric ids). If a result has an 'error' and a
 'fix', tell the athlete the fix (usually re-running an auth script)."""
 
 mcp = MCPServer("training", instructions=INSTRUCTIONS)
@@ -102,7 +102,7 @@ def list_activities(start_date: str, end_date: str | None = None, sport: str | N
 @safe
 def get_activity(activity_id: str):
     """Full detail for one workout: laps, mile splits (runs), pace/HR per lap, time in HR zones.
-    Use a Strava id from list_activities, or 'garmin:<id>'."""
+    Use an id from list_activities: 'garmin:<id>', or a Strava id when Garmin was down."""
     return services()[0].get_activity(activity_id)
 
 
@@ -195,6 +195,11 @@ def compare_to_target(activity_id: str, target: str):
     'pace 8:30-8:45', 'power 180-200', 'zone 2'. Reports % of time in range and whether
     the average met it."""
     return services()[0].compare_to_target(activity_id, target)
+
+
+TOOLS = [list_activities, get_activity, weekly_summary, get_sleep, get_hrv, get_resting_hr,
+         get_body_battery_and_stress, get_training_status, readiness_today, set_zones, get_zones,
+         compare_to_target]
 
 
 if __name__ == "__main__":

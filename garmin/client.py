@@ -132,6 +132,36 @@ class GarminSource:
         return self._cached(f"garmin:splits:{activity_id}", None, "get_activity_splits", activity_id,
                             short=6 * 3600)
 
+    def streams(self, activity_id: str) -> dict:
+        """Per-sample data shaped like Strava streams: time (s from start), heartrate,
+        velocity_smooth (m/s), watts. Garmin downsamples to ~2,000 points."""
+        key = f"garmin:streams:{activity_id}"
+        hit = self.cache.get(key)
+        if hit is not None:
+            return hit
+        from garminconnect import parse_activity_detail_metrics
+        raw = self._call("get_activity_details", activity_id)
+        samples = parse_activity_detail_metrics(raw) if raw else []
+        out: dict = {}
+        if samples:
+            t0 = None
+            times = []
+            for i, s in enumerate(samples):
+                ts = s.get("directTimestamp")
+                if ts is not None:
+                    t0 = ts if t0 is None else t0
+                    times.append((ts - t0) / 1000)
+                else:
+                    times.append(s.get("sumElapsedDuration") or s.get("sumDuration") or float(i))
+            out["time"] = times
+            for src, dst in (("directHeartRate", "heartrate"), ("directSpeed", "velocity_smooth"),
+                             ("directPower", "watts")):
+                vals = [s.get(src) for s in samples]
+                if any(v is not None for v in vals):
+                    out[dst] = vals
+        self.cache.set(key, out, 30 * DAY)
+        return out
+
     def hr_in_zones(self, activity_id: str):
         return self._cached(f"garmin:hrz:{activity_id}", None, "get_activity_hr_in_timezones", activity_id,
                             short=6 * 3600)

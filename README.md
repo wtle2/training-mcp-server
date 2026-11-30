@@ -7,7 +7,7 @@ Ask Claude things like *"How did my sleep and HRV look this week?"*, *"Was Satur
 easy, with HR under 155?"* or *"Am I ready for intervals today?"* and it answers from your
 Strava and Garmin data.
 
-- **Workouts:** Strava (official API). If Strava fails, it falls back to Garmin Connect.
+- **Workouts:** Garmin Connect first. If Garmin fails, it falls back to Strava (official API).
 - **Sleep and recovery:** Garmin Connect (unofficial, through `python-garminconnect`).
 - **Zones and targets:** stored locally in `data/zones.json`.
 
@@ -18,13 +18,15 @@ Everything runs on your own computer over stdio. Nothing is hosted.
 | Path | What it does |
 |---|---|
 | `server.py` | The MCP tools |
-| `workouts.py`, `recovery.py` | Tool logic (Strava first with Garmin fallback, readiness labels) |
+| `workouts.py`, `recovery.py` | Tool logic (Garmin first with Strava fallback, readiness labels) |
 | `strava/` | Strava OAuth tokens, API client, unit conversion |
 | `garmin/` | Garmin session (tokens only) and data cleanup |
 | `cache/` | SQLite cache and the Strava rate-limit ledger |
 | `common/` | Settings, Central time dates, units, HR zones |
 | `auth_strava.py`, `auth_garmin.py` | One-time logins |
 | `scripts/smoke_test.py` | Calls every tool once against your real accounts |
+| `remote.py`, `oauth/`, `set_passphrase.py` | HTTPS version for claude.ai, with passphrase sign-in (see *Remote connector*) |
+| `scripts/install_autostart.ps1` | Starts the remote server at every Windows login |
 | `tests/` | Offline tests with mocked API responses (`uv run pytest`) |
 | `data/` | Your tokens, cache and zones. Gitignored. Never share this folder. |
 
@@ -159,14 +161,17 @@ distances are in miles, run pace in min/mi, bike speed in mph, and swims in yard
 | `get_zones()` | Your stored numbers and the HR zones built from them |
 | `compare_to_target(activity_id, target)` | For example `"easy run, HR under 155"`, `"HR 140-150"`, `"pace 8:30-8:45"`, `"power 180-200"`, `"zone 2"`: percent of time in range and whether the average met it |
 
-Workout ids are Strava ids. When Strava is down, results come from Garmin with ids like
-`garmin:12345678`, plus a `strava_error` field that says why.
+Workouts come from Garmin, with ids like `garmin:12345678`. When Garmin is down or blocked, results
+come from Strava instead (plain numeric ids), plus a `garmin_error` field that says why. Activities
+recorded only in the Strava phone app never reach Garmin, so they show up only during a fallback.
 
 ### How the numbers are worked out
 
 - **HR zones (5):** If you set `threshold_hr`, the boundaries are 85 / 90 / 95 / 100 % of it (Friel style).
   Otherwise, if you set `max_hr`, they're 60 / 70 / 80 / 90 %. Otherwise your Strava zones are used.
-  Time in each zone comes from the second-by-second HR data, with pauses capped at 10 seconds.
+  Weekly time in zone for Garmin workouts uses your watch's own HR zones. For Strava workouts, and
+  for `compare_to_target` on either source, it comes from the per-sample HR data, with gaps capped at 30 seconds.
+  Garmin downsamples to about 2,000 points per activity.
 - **Readiness baselines:**
   - Sleep score is compared with the average of the previous 7 nights (±10 %).
   - HRV is compared with Garmin's own baseline band.
@@ -179,7 +184,7 @@ Workout ids are Strava ids. When Strava is down, results come from Garmin with i
   counting both its own requests and Strava's `X-ReadRateLimit-Usage` header. Network errors
   and 5xx responses are retried with exponential backoff. A 429 stops the request and returns a clear message.
 
-## Risks — please read
+## Risks â€” please read
 
 - **The Garmin access is unofficial.** `python-garminconnect` copies the Garmin Connect mobile
   app's login and calls internal endpoints. Garmin can change or block it at any time, and that has
@@ -207,28 +212,58 @@ The tests are offline. They mock Strava with `respx` and use a fake Garmin objec
 time dates, zones, caching, token refresh, rate limits, the Garmin fallback, swims with no HR,
 nights with no sleep, readiness labels, and target checks.
 
-## Optional: hosting it as a remote connector (not built)
+## Remote connector for claude.ai (free, runs on your PC)
 
-To use it from the Claude mobile app, the server would have to be reachable over HTTPS as a
-*remote MCP server* and added under Settings → Connectors. In outline:
+`remote.py` serves the same 12 tools over HTTPS so you can add them as a **custom connector on
+claude.ai**, including on the mobile app. It runs on your own PC, and
+[Tailscale Funnel](https://tailscale.com/kb/1223/) gives it a fixed public address like
+`https://<pc>.<tailnet>.ts.net`. It's free, and Garmin keeps seeing your home connection, so it's
+less likely to block requests. The catch: **it only works while the PC is on and awake.**
 
-1. **Switch the transport.** `mcp.run(transport="streamable-http")` serves MCP over HTTP. Put it
-   behind **OAuth**: Claude's connectors expect an OAuth 2.1 authorization server, and the
-   SDK has `auth_server_provider` / `token_verifier` hooks for it. A static bearer token at minimum works for
-   testing, but never expose it with no auth, because it serves your health data.
-2. **Pick a host.**
-   - **Fly.io:** the easiest fit for this Python code. Add a Dockerfile, run `fly launch`,
-     and put a Fly volume at `/data` for the SQLite cache and tokens. Store the Strava secret
-     with `fly secrets set`. Keep one machine so the rate-limit ledger isn't split.
-   - **Cloudflare Workers:** best for Cloudflare's own MCP tooling (`workers-oauth-provider`
-     does the OAuth part well). Python Workers can't run `garminconnect`/`curl_cffi`,
-     though, so this would mean a TypeScript rewrite, with KV or D1 for storage.
-3. **Garmin from a data-center IP** is much more likely to be blocked than from your home
-   connection. Expect the Garmin tools to be the fragile part of a hosted version.
-4. Re-run the auth scripts locally and upload the resulting token files as secrets, or add
-   web-based login pages.
+**How sign-in works:** the server is its own small OAuth 2.1 authorization server, with dynamic
+client registration and PKCE, which is what claude.ai expects.
+- When you connect, claude.ai opens a page that asks for your passphrase.
+- Only a scrypt hash of the passphrase is stored, in `.env`.
+- Tokens are stored only as SHA-256 hashes in `data/oauth.sqlite3`. Access tokens last 1 hour, and refresh tokens last 30 days and are replaced each time they're used.
+- Five wrong passphrases lock sign-in for 15 minutes.
+- Only Claude's callback URLs can register.
+- Every `/mcp` request needs a valid token.
 
-Ask if you'd like this built. It's a separate piece of work.
+### Set up (one time)
+
+1. Install [Tailscale](https://tailscale.com/download) and sign in.
+2. Set the passphrase: `uv run set_passphrase.py`
+3. Add your Funnel address to `.env`. `tailscale status --json` shows it as `Self.DNSName`.
+   ```
+   PUBLIC_URL=https://<pc>.<tailnet>.ts.net
+   REMOTE_PORT=8765
+   ```
+4. Publish the port. The first time, this prints a link to approve HTTPS and Funnel for your tailnet:
+   `tailscale funnel --bg 8765`
+5. Start the server now and at every login:
+   `powershell -ExecutionPolicy Bypass -File scripts\install_autostart.ps1`
+6. Check it: `https://<pc>.<tailnet>.ts.net/health` should show `{"ok":true}`.
+
+### Add it on claude.ai
+
+1. Go to **Settings → Connectors → Add custom connector**.
+2. **Name:** `Training`. **URL:** `https://<pc>.<tailnet>.ts.net/mcp`. Leave *Advanced settings* empty.
+3. Click **Add**, then **Connect**. Your passphrase page opens. Enter the passphrase and click **Allow access**.
+4. In a chat, or in a Project like a coach, turn the connector on from the tools menu.
+
+### Day to day
+
+| Task | How |
+|---|---|
+| Logs | `data\remote.log` |
+| Restart (after any `.env` change) | `powershell -ExecutionPolicy Bypass -File scripts\restart_remote.ps1`. `Stop-ScheduledTask` alone leaves the old server running. |
+| Remove auto-start | `Unregister-ScheduledTask -TaskName "Training MCP remote" -Confirm:$false` |
+| Take it off the internet | `tailscale funnel --https=443 off` |
+| Change the passphrase | `uv run set_passphrase.py`, then run the restart script |
+| Sign out every connected device | Stop the server, delete `data\oauth.sqlite3`, then run the restart script |
+
+Funnel makes this address public. Anyone can reach the sign-in page, but nothing else works
+without a token. Use a long passphrase.
 
 ## License
 

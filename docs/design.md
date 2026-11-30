@@ -6,7 +6,8 @@ for IRONMAN 70.3 Texas (April 4, 2027, goal sub-5:00). Used from Claude Code and
 desktop app. Single user, single machine.
 
 ## Goals
-- Workouts from Strava (official API); Garmin Connect as a fallback.
+- Workouts from Garmin Connect; Strava (official API) as the fallback. (Originally Strava-first;
+  switched 2026-11-30 at the user's request.)
 - Sleep, HRV, resting HR, Body Battery, stress, training status, readiness from Garmin.
 - Local training zones + "did this session hit its target" checks.
 - Compact JSON, America/Chicago dates, graceful handling of missing data.

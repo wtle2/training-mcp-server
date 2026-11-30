@@ -1,4 +1,4 @@
-"""Workout tools: Strava first, Garmin as the fallback."""
+"""Workout tools: Garmin first, Strava as the fallback."""
 
 from __future__ import annotations
 
@@ -33,21 +33,22 @@ class Workouts:
         return zones.hr_zones(cfg, self.strava.get_athlete_zones())
 
     def _summaries(self, start, end) -> tuple[list[dict], str, str | None]:
+        """Garmin first; Strava only if Garmin fails. Returns (items, source, fallback_reason)."""
         try:
-            acts = self.strava.list_activities(start, end)
-            return [sn.summary(a) for a in acts], "strava", None
-        except STRAVA_FAILURES as s_exc:
+            acts = self.garmin.activities(start, end)
+            return [gn.activity_summary(a) for a in acts], "garmin", None
+        except GARMIN_FAILURES as g_exc:
             try:
-                acts = self.garmin.activities(start, end)
-            except GARMIN_FAILURES as g_exc:
-                raise BothSourcesFailed(s_exc, g_exc) from g_exc
-            return [gn.activity_summary(a) for a in acts], "garmin", str(s_exc)
+                acts = self.strava.list_activities(start, end)
+            except STRAVA_FAILURES as s_exc:
+                raise BothSourcesFailed(s_exc, g_exc) from s_exc
+            return [sn.summary(a) for a in acts], "strava", str(g_exc)
 
     # -- tools -------------------------------------------------------------------------
     def list_activities(self, start_date: str, end_date: str | None = None, sport: str | None = None) -> dict:
         start = timeutil.parse_date(start_date)
         end = timeutil.parse_date(end_date, default=start)
-        items, source, strava_error = self._summaries(start, end)
+        items, source, garmin_error = self._summaries(start, end)
         if sport:
             want = sport.lower().strip()
             want = {"swimming": "swim", "cycling": "bike", "ride": "bike", "running": "run"}.get(want, want)
@@ -55,14 +56,17 @@ class Workouts:
         items.sort(key=lambda a: (a["date"] or "", a["start"] or ""))
         out = {"range": [start.isoformat(), end.isoformat()], "source": source, "count": len(items),
                "activities": sn.public(items)}
-        if strava_error:
-            out["strava_error"] = strava_error
+        if garmin_error:
+            out["garmin_error"] = garmin_error  # fell back to Strava
         return out
 
     def get_activity(self, activity_id: str) -> dict:
-        aid = str(activity_id).strip()
+        aid = str(activity_id).strip().removeprefix("strava:")
         if aid.startswith("garmin:"):
-            return sn.public(self._garmin_detail(aid.split(":", 1)[1]))
+            out = self._garmin_detail(aid.split(":", 1)[1])
+            if out.get("date") is None:
+                raise GarminError(f"No Garmin activity {aid}.")
+            return sn.public(out)
         try:
             return sn.public(self._strava_detail(aid))
         except STRAVA_FAILURES as s_exc:
@@ -89,7 +93,7 @@ class Workouts:
     def weekly_summary(self, week_start: str | None = None) -> dict:
         start = timeutil.parse_date(week_start, default=timeutil.week_monday(timeutil.today()))
         end = start + timedelta(days=6)
-        items, source, strava_error = self._summaries(start, end)
+        items, source, garmin_error = self._summaries(start, end)
         hz = self.hr_zones() if source == "strava" else None
 
         sports: dict[str, dict] = {}
@@ -132,8 +136,8 @@ class Workouts:
         out = {"week": [start.isoformat(), end.isoformat()], "source": source,
                "total_hours": round(total_s / 3600, 2), "sessions": len(items), "by_sport": per_sport,
                "hr_zones": zone_out, "sessions_without_hr": no_hr}
-        if strava_error:
-            out["strava_error"] = strava_error
+        if garmin_error:
+            out["garmin_error"] = garmin_error  # fell back to Strava
         return out
 
     def _zone_seconds(self, a: dict, hz: dict | None) -> tuple[list[int] | None, str | None]:
@@ -151,11 +155,14 @@ class Workouts:
 
     # -- target check -----------------------------------------------------------------
     def compare_to_target(self, activity_id: str, target: str) -> dict:
-        aid = str(activity_id).strip()
+        aid = str(activity_id).strip().removeprefix("strava:")
         spec = parse_target(target, self.hr_zones)
         if aid.startswith("garmin:"):
-            act = self._garmin_detail(aid.split(":", 1)[1])
-            series = None
+            gid = aid.split(":", 1)[1]
+            act = self._garmin_detail(gid)
+            if act.get("date") is None:
+                raise GarminError(f"No Garmin activity {aid}.")
+            series = self.garmin.streams(gid)
         else:
             try:
                 raw = self.strava.get_activity(aid)
@@ -269,7 +276,7 @@ def evaluate(spec: dict, act: dict, streams: dict | None, target: str) -> dict:
             v = vals[i]
             if v is None:
                 continue
-            dt = min(max(times[i + 1] - times[i], 0), 10)
+            dt = min(max(times[i + 1] - times[i], 0), 30)  # Garmin samples can be ~5-10 s apart
             total += dt
             weighted += v * dt
             if in_range(v):
