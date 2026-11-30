@@ -35,7 +35,7 @@ You need Python 3.12+ and [uv](https://docs.astral.sh/uv/). On Windows, uv insta
 `%USERPROFILE%\.local\bin\uv.exe`. The commands below are PowerShell; on macOS or Linux, use `cp` instead of `copy`.
 
 ```powershell
-git clone https://github.com/<you>/training-mcp-server.git
+git clone https://github.com/wtle2/training-mcp-server.git
 cd training-mcp-server
 uv sync
 copy .env.example .env
@@ -230,3 +230,7 @@ To use it from the Claude mobile app, the server would have to be reachable over
    web-based login pages.
 
 Ask if you'd like this built. It's a separate piece of work.
+
+## License
+
+MIT. See [LICENSE](LICENSE). Not affiliated with Strava, Garmin or IRONMAN.
